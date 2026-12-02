@@ -5,8 +5,6 @@ const playerNameInput = document.getElementById("playerName");
 
 ctx.imageSmoothingEnabled = false;
 
-// Replace with your Firebase Realtime Database URL + "/scores.json"
-// Example: "https://eb-kazakos-run-default-rtdb.firebaseio.com/scores.json"
 const LEADERBOARD_URL = "https://eb-kazakos-run-default-rtdb.europe-west1.firebasedatabase.app/scores.json";
 
 const GROUND_HEIGHT = 40;
@@ -19,8 +17,8 @@ const ROACH_SCALE = 2;
 const ENTITY_FRAME_SIZE = 48;
 const ENTITY_SCALE = 2;
 
-const START_SPEED = 3.5;
-const MAX_BASE_SPEED = 11.5;
+const START_SPEED = 5.2;
+const MAX_BASE_SPEED = 14.0;
 
 function loadSprite(src) {
   const img = new Image();
@@ -45,11 +43,21 @@ const sprites = {
 
 const bgm = new Audio("assets/bgm.mp3");
 bgm.loop = true;
+bgm.preload = "auto";
 bgm.volume = 0.45;
 
 function startMusic() {
   if (bgm.paused) {
     bgm.play().catch(() => {});
+  }
+}
+
+function enterFullscreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen) {
+    el.requestFullscreen().catch(() => {});
+  } else if (!document.webkitFullscreenElement && el.webkitRequestFullscreen) {
+    el.webkitRequestFullscreen();
   }
 }
 
@@ -62,15 +70,16 @@ let leaderboardStatus = "";
 let baseSpeed = START_SPEED;
 let gameSpeed = START_SPEED;
 let score = 0;
-let frameCount = 0;
-let spawnCooldown = 85;
+let scoreAccumulator = 0;
+let animTicks = 0;
+let spawnCooldown = 70;
 let bgScrollX = 0;
+let lastTimestamp = 0;
 
 const keys = {
   duck: false
 };
 
-// Clickable UI rectangles on the canvas
 const uiButtons = {
   start: { x: canvas.width / 2 - 155, y: 205, width: 140, height: 38 },
   leaderboard: { x: canvas.width / 2 + 15, y: 205, width: 165, height: 38 },
@@ -94,13 +103,21 @@ async function fetchLeaderboard() {
 
     const res = await fetch(LEADERBOARD_URL);
     const data = await res.json();
-    const list = data ? Object.values(data) : [];
+
+    if (!res.ok) {
+      console.error("Leaderboard fetch error:", res.status, data);
+      leaderboardStatus = `Error ${res.status}: Check Rules`;
+      return;
+    }
+
+    const list = data && typeof data === "object" ? Object.values(data) : [];
     leaderboardEntries = list
       .filter((item) => item && typeof item.score === "number")
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
     leaderboardStatus = leaderboardEntries.length ? "" : "No scores yet!";
   } catch (err) {
+    console.error("Leaderboard fetch failed:", err);
     leaderboardStatus = "Could not load leaderboard";
   }
 }
@@ -123,14 +140,16 @@ async function submitScore(finalScore) {
       return;
     }
 
-    await fetch(LEADERBOARD_URL, {
+    const res = await fetch(LEADERBOARD_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(entry)
     });
-    await fetchLeaderboard();
+    if (res.ok) {
+      await fetchLeaderboard();
+    }
   } catch (err) {
-    // Fail silently so offline play never breaks Game Over
+    // Keep offline play smooth if network drops
   }
 }
 
@@ -140,8 +159,8 @@ const roach = {
   height: ROACH_FRAME_H * ROACH_SCALE,
   y: GROUND_Y - ROACH_FRAME_H * ROACH_SCALE,
   vy: 0,
-  jumpForce: -12.5,
-  gravity: 0.62,
+  jumpForce: -13.0,
+  gravity: 0.68,
   grounded: true,
 
   getHitbox() {
@@ -170,10 +189,10 @@ const roach = {
     }
   },
 
-  update() {
+  update(dt) {
     if (!this.grounded) {
-      this.y += this.vy;
-      this.vy += this.gravity;
+      this.y += this.vy * dt;
+      this.vy += this.gravity * dt;
 
       if (this.y + this.height >= GROUND_Y) {
         this.y = GROUND_Y - this.height;
@@ -184,13 +203,15 @@ const roach = {
   },
 
   draw() {
+    const frameIndex = Math.floor(animTicks);
+
     if (keys.duck && this.grounded) {
       if (sprites.roachDuck.loaded && sprites.roachDuck.naturalWidth > 0) {
         const duckFrames = Math.max(1, Math.floor(sprites.roachDuck.naturalWidth / ROACH_FRAME_W));
         const frameW = sprites.roachDuck.naturalWidth / duckFrames;
         const frameH = sprites.roachDuck.naturalHeight;
         const duckFrame =
-          Math.floor(frameCount / Math.max(4, Math.round(45 / gameSpeed))) % duckFrames;
+          Math.floor(frameIndex / Math.max(3, Math.round(35 / gameSpeed))) % duckFrames;
 
         ctx.drawImage(
           sprites.roachDuck,
@@ -215,7 +236,7 @@ const roach = {
       const frameW = sprites.roachRun.naturalWidth / ROACH_FRAMES;
       const frameH = sprites.roachRun.naturalHeight;
       const runFrame = this.grounded
-        ? Math.floor(frameCount / Math.max(4, Math.round(45 / gameSpeed))) % ROACH_FRAMES
+        ? Math.floor(frameIndex / Math.max(3, Math.round(35 / gameSpeed))) % ROACH_FRAMES
         : 0;
 
       ctx.drawImage(
@@ -264,7 +285,7 @@ function createEntity() {
   }
   if (roll < 0.78) {
     const x = canvas.width + 10;
-    const y = GROUND_Y - 118;
+    const y = GROUND_Y - 138;
     return {
       type: "griffin",
       x,
@@ -308,9 +329,9 @@ function drawEntity(ent) {
     const frameH = img.naturalHeight;
     const ticksPerFrame =
       ent.type === "griffin"
-        ? Math.max(4, Math.round(35 / gameSpeed))
-        : 8;
-    const animFrame = Math.floor(frameCount / ticksPerFrame) % totalFrames;
+        ? Math.max(3, Math.round(28 / gameSpeed))
+        : 7;
+    const animFrame = Math.floor(animTicks / ticksPerFrame) % totalFrames;
 
     ctx.drawImage(
       img,
@@ -340,13 +361,16 @@ function boxesOverlap(a, b) {
 }
 
 function startGame() {
+    enterFullscreen();
   entities = [];
   baseSpeed = START_SPEED;
   gameSpeed = START_SPEED;
   score = 0;
-  frameCount = 0;
-  spawnCooldown = 85;
+  scoreAccumulator = 0;
+  animTicks = 0;
+  spawnCooldown = 70;
   bgScrollX = 0;
+  lastTimestamp = performance.now();
   showLeaderboard = false;
   gameState = "playing";
   keys.duck = false;
@@ -369,39 +393,100 @@ function pointInRect(px, py, rect) {
   );
 }
 
-canvas.addEventListener("click", (e) => {
+function getCanvasCoords(clientX, clientY) {
   const bounds = canvas.getBoundingClientRect();
-  const scaleX = canvas.width / bounds.width;
-  const scaleY = canvas.height / bounds.height;
-  const clickX = (e.clientX - bounds.left) * scaleX;
-  const clickY = (e.clientY - bounds.top) * scaleY;
+  return {
+    x: (clientX - bounds.left) * (canvas.width / bounds.width),
+    y: (clientY - bounds.top) * (canvas.height / bounds.height)
+  };
+}
 
+function handleCanvasTap(cx, cy) {
   if (showLeaderboard) {
-    if (pointInRect(clickX, clickY, uiButtons.closeLeaderboard)) {
+    if (pointInRect(cx, cy, uiButtons.closeLeaderboard)) {
       showLeaderboard = false;
     }
     return;
   }
 
-  if (gameState === "menu") {
-    if (pointInRect(clickX, clickY, uiButtons.start)) {
+  if (gameState === "menu" || gameState === "gameover") {
+    if (pointInRect(cx, cy, uiButtons.start)) {
       startGame();
-    } else if (pointInRect(clickX, clickY, uiButtons.leaderboard)) {
+    } else if (pointInRect(cx, cy, uiButtons.leaderboard)) {
       showLeaderboard = true;
       fetchLeaderboard();
-    }
-  } else if (gameState === "gameover") {
-    if (pointInRect(clickX, clickY, uiButtons.leaderboard)) {
-      showLeaderboard = true;
-      fetchLeaderboard();
-    } else if (pointInRect(clickX, clickY, uiButtons.start)) {
-      startGame();
     }
   }
+}
+
+let ignoreNextClick = false;
+
+canvas.addEventListener("click", (e) => {
+  if (ignoreNextClick) {
+    ignoreNextClick = false;
+    return;
+  }
+  const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+  handleCanvasTap(x, y);
 });
 
+let touchStartY = 0;
+let touchSwipedDown = false;
+
+canvas.addEventListener(
+  "touchstart",
+  (e) => {
+    if (!e.touches.length) return;
+    const touch = e.touches[0];
+    const { x, y } = getCanvasCoords(touch.clientX, touch.clientY);
+
+    if (gameState !== "playing" || showLeaderboard) {
+      e.preventDefault();
+      ignoreNextClick = true;
+      handleCanvasTap(x, y);
+      return;
+    }
+
+    e.preventDefault();
+    startMusic();
+    touchStartY = touch.clientY;
+    touchSwipedDown = false;
+
+    if (x > canvas.width * 0.55) {
+      keys.duck = true;
+    } else {
+      roach.jump();
+    }
+  },
+  { passive: false }
+);
+
+canvas.addEventListener(
+  "touchmove",
+  (e) => {
+    if (gameState !== "playing" || !e.touches.length) return;
+    e.preventDefault();
+    const deltaY = e.touches[0].clientY - touchStartY;
+    if (deltaY > 22 && !touchSwipedDown) {
+      touchSwipedDown = true;
+      keys.duck = true;
+    }
+  },
+  { passive: false }
+);
+
+canvas.addEventListener(
+  "touchend",
+  (e) => {
+    if (gameState !== "playing") return;
+    e.preventDefault();
+    keys.duck = false;
+    touchSwipedDown = false;
+  },
+  { passive: false }
+);
+
 window.addEventListener("keydown", (e) => {
-  // Don't hijack keys while typing in the player name box
   if (document.activeElement === playerNameInput) {
     if (e.code === "Enter") {
       playerNameInput.blur();
@@ -450,10 +535,10 @@ window.addEventListener("keyup", (e) => {
   }
 });
 
-function drawBackground(shouldScroll) {
+function drawBackground(shouldScroll, dt) {
   if (sprites.bg.loaded && sprites.bg.naturalWidth > 0) {
     if (shouldScroll) {
-      bgScrollX -= gameSpeed * 0.25;
+      bgScrollX -= gameSpeed * 0.25 * dt;
       if (bgScrollX <= -canvas.width) {
         bgScrollX += canvas.width;
       }
@@ -546,10 +631,6 @@ function drawStartMenu() {
     ctx.font = "bold 32px Courier New";
     ctx.textAlign = "center";
     ctx.fillText("EB KAZAKOS RUN", canvas.width / 2, 105);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "14px Courier New";
-    ctx.fillText("SPACE / UP to Jump  |  DOWN to Duck", canvas.width / 2, 145);
   }
 
   drawButton(uiButtons.start, "START", "#fcee0a", "#141115");
@@ -558,7 +639,7 @@ function drawStartMenu() {
   ctx.fillStyle = "#d1d5db";
   ctx.font = "12px Courier New";
   ctx.textAlign = "center";
-  ctx.fillText(`Playing as: ${getPlayerName()}  (Press SPACE or click START)`, canvas.width / 2, 268);
+  ctx.fillText("PC: SPACE Jump / DOWN Duck   |   Mobile: Tap Left Jump / Hold Right Duck", canvas.width / 2, 268);
   ctx.textAlign = "left";
 }
 
@@ -592,18 +673,26 @@ function drawGameOver() {
   ctx.textAlign = "center";
   ctx.fillText(`${getPlayerName()} — Final Score: ${score}`, canvas.width / 2, 182);
 
-  drawButton(uiButtons.start, "RESTART (R)", "#fcee0a", "#141115");
+  drawButton(uiButtons.start, "RESTART", "#fcee0a", "#141115");
   drawButton(uiButtons.leaderboard, "LEADERBOARD", "#202521", "#ffffff");
   ctx.textAlign = "left";
 }
 
-function loop() {
+function loop(timestamp = performance.now()) {
+  if (!lastTimestamp) {
+    lastTimestamp = timestamp;
+  }
+  const rawDt = (timestamp - lastTimestamp) / (1000 / 60);
+  const dt = Number.isFinite(rawDt) ? Math.min(2.0, Math.max(0.5, rawDt)) : 1.0;
+  lastTimestamp = timestamp;
+
+  ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  drawBackground(gameState === "playing");
+  drawBackground(gameState === "playing", dt);
   drawGround();
 
   if (gameState === "menu") {
-    frameCount++;
+    animTicks += dt;
     roach.draw();
     drawStartMenu();
     if (showLeaderboard) drawLeaderboardModal();
@@ -622,31 +711,35 @@ function loop() {
     return;
   }
 
-  frameCount++;
-  if (frameCount % 6 === 0) {
+  animTicks += dt;
+  scoreAccumulator += dt;
+  while (scoreAccumulator >= 6) {
     score += 1;
+    scoreAccumulator -= 6;
   }
 
-  baseSpeed = Math.min(MAX_BASE_SPEED, baseSpeed + 0.00035);
-  const waveOffset = Math.sin(frameCount * 0.006) * 0.45 - 0.15;
+  // Noticeable climb with a gentle wave dip along the run before pushing higher
+  baseSpeed = Math.min(MAX_BASE_SPEED, baseSpeed + 0.0014 * dt);
+  const waveOffset = Math.sin(animTicks * 0.008) * 0.65;
   gameSpeed = Math.max(START_SPEED, baseSpeed + waveOffset);
 
-  spawnCooldown--;
+  spawnCooldown -= dt;
   if (spawnCooldown <= 0) {
     entities.push(createEntity());
-    const minGap = Math.max(65, Math.floor(450 / gameSpeed));
-    spawnCooldown = minGap + Math.floor(Math.random() * 40);
+    const minGap = Math.max(48, Math.floor(380 / gameSpeed));
+    spawnCooldown = minGap + Math.floor(Math.random() * 34);
   }
 
-  roach.update();
+  roach.update(dt);
   roach.draw();
 
   const roachBox = roach.getHitbox();
 
   for (let i = entities.length - 1; i >= 0; i--) {
     const ent = entities[i];
-    ent.x -= gameSpeed;
-    ent.hitbox.x -= gameSpeed;
+    const moveX = gameSpeed * dt;
+    ent.x -= moveX;
+    ent.hitbox.x -= moveX;
 
     drawEntity(ent);
 

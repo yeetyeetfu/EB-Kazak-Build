@@ -2,15 +2,63 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Kazakos Run</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #0d0d10;
+      color: #ffffff;
+      font-family: "Courier New", monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overscroll-behavior: none;
+    }
+    h1 {
+      margin: 4px 0 8px;
+      font-size: clamp(20px, 5vw, 28px);
+      color: #fcee0a;
+    }
+    .hud {
+      margin-bottom: 8px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    #playerName {
+      background: #141115;
+      color: #ffffff;
+      border: 1px solid #fcee0a;
+      padding: 4px 8px;
+      font-family: inherit;
+      font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
+      width: 130px;
+    }
+    #gameCanvas {
+      width: 100%;
+      max-width: 800px;
+      height: auto;
+      display: block;
+      border: 2px solid #202521;
+      touch-action: none; /* Prevents page scroll/zoom while swiping or tapping */
+      user-select: none;
+    }
+  </style>
 </head>
 <body>
   <h1>Kazakos Run</h1>
-  <div style="margin-bottom: 8px;">
-    <label for="playerName">Player: </label>
+  <div class="hud">
+    <label for="playerName">Player:</label>
     <input id="playerName" type="text" maxlength="14" placeholder="ROACH" />
-    <span style="margin-left: 16px;">Score: <strong id="score">0</strong></span>
+    <span>Score: <strong id="score">0</strong></span>
   </div>
   <canvas id="gameCanvas" width="800" height="300"></canvas>
   <script src="game.js"></script>
