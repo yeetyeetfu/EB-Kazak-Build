@@ -19,7 +19,7 @@ const ROACH_FRAME_H = 48;
 const ROACH_SCALE = 2;
 const ENTITY_FRAME_SIZE = 48;
 const ENTITY_SCALE = 2;
-const BTN_SIZE = 64;
+const BTN_SIZE = 112;
 
 const START_SPEED = 5.2;
 const MAX_BASE_SPEED = 14.0;
@@ -48,6 +48,42 @@ const sprites = {
   btnLeaderboard: loadSprite("assets/leaderboard.png"),
   btnBack: loadSprite("assets/back.png")
 };
+async function enterLandscapeFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      await el.requestFullscreen().catch(() => {});
+    } else if (!document.webkitFullscreenElement && el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+    if (screen.orientation && typeof screen.orientation.lock === "function") {
+      await screen.orientation.lock("landscape").catch(() => {});
+    }
+  } catch (err) {
+    // Ignored when browser blocks automatic or non-gesture lock
+  }
+}
+
+// Attempt on launch and guarantee on first user tap/key anywhere on the page
+window.addEventListener("load", () => {
+  enterLandscapeFullscreen();
+});
+
+window.addEventListener(
+  "pointerdown",
+  () => {
+    enterLandscapeFullscreen();
+  },
+  { once: true, passive: true }
+);
+
+window.addEventListener(
+  "keydown",
+  () => {
+    enterLandscapeFullscreen();
+  },
+  { once: true }
+);
 
 // Background music
 const bgm = new Audio("assets/bgm.mp3");
@@ -126,10 +162,10 @@ const keys = {
 
 // Larger 64x64 canvas buttons; Back sits centered when paused
 const uiButtons = {
-  start: { x: canvas.width / 2 - 110, y: 192, width: BTN_SIZE, height: BTN_SIZE, label: "START" },
-  leaderboard: { x: canvas.width / 2 + 46, y: 192, width: BTN_SIZE, height: BTN_SIZE, label: "TOP" },
-  closeLeaderboard: { x: canvas.width / 2 - BTN_SIZE / 2, y: 226, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" },
-  resume: { x: canvas.width / 2 - BTN_SIZE / 2, y: canvas.height / 2 - BTN_SIZE / 2 + 12, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" }
+  start: { x: canvas.width / 2 - 148, y: 174, width: BTN_SIZE, height: BTN_SIZE, label: "START" },
+  leaderboard: { x: canvas.width / 2 + 36, y: 174, width: BTN_SIZE, height: BTN_SIZE, label: "TOP" },
+  closeLeaderboard: { x: canvas.width / 2 - BTN_SIZE / 2, y: 184, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" },
+  resume: { x: canvas.width / 2 - BTN_SIZE / 2, y: canvas.height / 2 - BTN_SIZE / 2 + 16, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" }
 };
 
 function syncPauseControls() {
