@@ -1,7 +1,10 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const scoreEl = document.getElementById("score");
+const bestScoreEl = document.getElementById("bestScore");
 const playerNameInput = document.getElementById("playerName");
+const pauseBtn = document.getElementById("pauseBtn");
+const backBtn = document.getElementById("back") || document.getElementById("backBtn");
 
 ctx.imageSmoothingEnabled = false;
 
@@ -16,6 +19,7 @@ const ROACH_FRAME_H = 48;
 const ROACH_SCALE = 2;
 const ENTITY_FRAME_SIZE = 48;
 const ENTITY_SCALE = 2;
+const BTN_SIZE = 64;
 
 const START_SPEED = 5.2;
 const MAX_BASE_SPEED = 14.0;
@@ -38,9 +42,14 @@ const sprites = {
   fence: loadSprite("assets/fence.png"),
   griffin: loadSprite("assets/griffin.png"),
   apple: loadSprite("assets/apple.png"),
-  gameOver: loadSprite("assets/game-over.png")
+  gameOver: loadSprite("assets/game-over.png"),
+  btnStart: loadSprite("assets/start.png"),
+  btnRestart: loadSprite("assets/restart.png"),
+  btnLeaderboard: loadSprite("assets/leaderboard.png"),
+  btnBack: loadSprite("assets/back.png")
 };
 
+// Background music
 const bgm = new Audio("assets/bgm.mp3");
 bgm.loop = true;
 bgm.preload = "auto";
@@ -52,16 +61,46 @@ function startMusic() {
   }
 }
 
-function enterFullscreen() {
-  const el = document.documentElement;
-  if (!document.fullscreenElement && el.requestFullscreen) {
-    el.requestFullscreen().catch(() => {});
-  } else if (!document.webkitFullscreenElement && el.webkitRequestFullscreen) {
-    el.webkitRequestFullscreen();
+// Custom Sound FX files (place your audio files in assets/)
+const sfx = {
+  jump: new Audio("assets/sfx-jump.mp3"),
+  apple: new Audio("assets/sfx-apple.mp3"),
+  hit: new Audio("assets/sfx-hit.mp3")
+};
+
+Object.values(sfx).forEach((clip) => {
+  clip.preload = "auto";
+  clip.volume = 0.7;
+});
+
+function playSfx(type) {
+  const clip = sfx[type];
+  if (!clip) return;
+  try {
+    clip.currentTime = 0;
+    clip.play().catch(() => {});
+  } catch (err) {
+    // Ignore if audio file isn't added yet or blocked
   }
 }
 
-// Game states: "menu" | "playing" | "gameover"
+async function enterLandscapeFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      await el.requestFullscreen().catch(() => {});
+    } else if (!document.webkitFullscreenElement && el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+    if (screen.orientation && typeof screen.orientation.lock === "function") {
+      await screen.orientation.lock("landscape").catch(() => {});
+    }
+  } catch (err) {
+    // Ignore if browser blocks orientation lock
+  }
+}
+
+// Game states: "menu" | "playing" | "paused" | "gameover"
 let gameState = "menu";
 let showLeaderboard = false;
 let leaderboardEntries = [];
@@ -70,21 +109,80 @@ let leaderboardStatus = "";
 let baseSpeed = START_SPEED;
 let gameSpeed = START_SPEED;
 let score = 0;
+let bestScore = Number(localStorage.getItem("eb_kazakos_best") || "0") || 0;
 let scoreAccumulator = 0;
 let animTicks = 0;
 let spawnCooldown = 70;
 let bgScrollX = 0;
 let lastTimestamp = 0;
 
+if (bestScoreEl) {
+  bestScoreEl.textContent = String(bestScore);
+}
+
 const keys = {
   duck: false
 };
 
+// Larger 64x64 canvas buttons; Back sits centered when paused
 const uiButtons = {
-  start: { x: canvas.width / 2 - 155, y: 205, width: 140, height: 38 },
-  leaderboard: { x: canvas.width / 2 + 15, y: 205, width: 165, height: 38 },
-  closeLeaderboard: { x: canvas.width / 2 - 70, y: 244, width: 140, height: 32 }
+  start: { x: canvas.width / 2 - 110, y: 192, width: BTN_SIZE, height: BTN_SIZE, label: "START" },
+  leaderboard: { x: canvas.width / 2 + 46, y: 192, width: BTN_SIZE, height: BTN_SIZE, label: "TOP" },
+  closeLeaderboard: { x: canvas.width / 2 - BTN_SIZE / 2, y: 226, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" },
+  resume: { x: canvas.width / 2 - BTN_SIZE / 2, y: canvas.height / 2 - BTN_SIZE / 2 + 12, width: BTN_SIZE, height: BTN_SIZE, label: "BACK" }
 };
+
+function syncPauseControls() {
+  if (pauseBtn) {
+    pauseBtn.classList.toggle("hidden", gameState !== "playing");
+  }
+  if (backBtn) {
+    backBtn.classList.toggle("hidden", gameState !== "paused");
+  }
+}
+
+function pauseGame() {
+  if (gameState === "playing") {
+    gameState = "paused";
+    keys.duck = false;
+    bgm.volume = 0.15;
+    syncPauseControls();
+  }
+}
+
+function resumeGame() {
+  if (gameState === "paused") {
+    lastTimestamp = performance.now();
+    gameState = "playing";
+    bgm.volume = 0.45;
+    startMusic();
+    syncPauseControls();
+  }
+}
+
+if (pauseBtn) {
+  pauseBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    pauseGame();
+  });
+}
+
+if (backBtn) {
+  backBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    resumeGame();
+  });
+}
+
+function updateBestScore(currentScore) {
+  if (currentScore > bestScore) {
+    bestScore = currentScore;
+    localStorage.setItem("eb_kazakos_best", String(bestScore));
+    if (bestScoreEl) {
+      bestScoreEl.textContent = String(bestScore);
+    }
+  }
+}
 
 function getPlayerName() {
   const raw = playerNameInput ? playerNameInput.value.trim() : "";
@@ -105,7 +203,6 @@ async function fetchLeaderboard() {
     const data = await res.json();
 
     if (!res.ok) {
-      console.error("Leaderboard fetch error:", res.status, data);
       leaderboardStatus = `Error ${res.status}: Check Rules`;
       return;
     }
@@ -117,7 +214,6 @@ async function fetchLeaderboard() {
       .slice(0, 8);
     leaderboardStatus = leaderboardEntries.length ? "" : "No scores yet!";
   } catch (err) {
-    console.error("Leaderboard fetch failed:", err);
     leaderboardStatus = "Could not load leaderboard";
   }
 }
@@ -186,6 +282,7 @@ const roach = {
       keys.duck = false;
       this.vy = this.jumpForce;
       this.grounded = false;
+      playSfx("jump");
     }
   },
 
@@ -259,6 +356,7 @@ const roach = {
 };
 
 let entities = [];
+let popups = [];
 
 function createEntity() {
   const size = ENTITY_FRAME_SIZE * ENTITY_SCALE;
@@ -284,19 +382,28 @@ function createEntity() {
     };
   }
   if (roll < 0.78) {
+    // Higher flight path so sliding under or jumping over feels natural
     const x = canvas.width + 10;
-    const y = GROUND_Y - 138;
+    const baseY = GROUND_Y - 148;
+    const bobAmp = 10;
+    const bobSpeed = 0.055;
+    const bobPhase = Math.random() * Math.PI * 2;
+    const y = baseY + Math.sin(animTicks * bobSpeed + bobPhase) * bobAmp;
     return {
       type: "griffin",
       x,
       y,
+      baseY,
+      bobAmp,
+      bobSpeed,
+      bobPhase,
       width: size,
       height: size,
       hitbox: {
-        x: x + 20,
-        y: y + 26,
-        width: size - 40,
-        height: size - 52
+        x: x + 22,
+        y: y + 28,
+        width: size - 44,
+        height: size - 54
       },
       frameW: ENTITY_FRAME_SIZE,
       color: "#a855f7"
@@ -361,8 +468,9 @@ function boxesOverlap(a, b) {
 }
 
 function startGame() {
-    enterFullscreen();
+  enterLandscapeFullscreen();
   entities = [];
+  popups = [];
   baseSpeed = START_SPEED;
   gameSpeed = START_SPEED;
   score = 0;
@@ -381,6 +489,7 @@ function startGame() {
   roach.grounded = true;
   bgm.volume = 0.45;
   startMusic();
+  syncPauseControls();
   scoreEl.textContent = "0";
 }
 
@@ -409,6 +518,13 @@ function handleCanvasTap(cx, cy) {
     return;
   }
 
+  if (gameState === "paused") {
+    if (pointInRect(cx, cy, uiButtons.resume)) {
+      resumeGame();
+    }
+    return;
+  }
+
   if (gameState === "menu" || gameState === "gameover") {
     if (pointInRect(cx, cy, uiButtons.start)) {
       startGame();
@@ -430,8 +546,9 @@ canvas.addEventListener("click", (e) => {
   handleCanvasTap(x, y);
 });
 
+// Mobile touch: tap anywhere to jump; slide finger down to duck
 let touchStartY = 0;
-let touchSwipedDown = false;
+let touchMovedDown = false;
 
 canvas.addEventListener(
   "touchstart",
@@ -448,15 +565,11 @@ canvas.addEventListener(
     }
 
     e.preventDefault();
+    ignoreNextClick = true;
+    enterLandscapeFullscreen();
     startMusic();
     touchStartY = touch.clientY;
-    touchSwipedDown = false;
-
-    if (x > canvas.width * 0.55) {
-      keys.duck = true;
-    } else {
-      roach.jump();
-    }
+    touchMovedDown = false;
   },
   { passive: false }
 );
@@ -467,8 +580,8 @@ canvas.addEventListener(
     if (gameState !== "playing" || !e.touches.length) return;
     e.preventDefault();
     const deltaY = e.touches[0].clientY - touchStartY;
-    if (deltaY > 22 && !touchSwipedDown) {
-      touchSwipedDown = true;
+    if (deltaY > 18) {
+      touchMovedDown = true;
       keys.duck = true;
     }
   },
@@ -480,8 +593,11 @@ canvas.addEventListener(
   (e) => {
     if (gameState !== "playing") return;
     e.preventDefault();
+    if (!touchMovedDown) {
+      roach.jump();
+    }
     keys.duck = false;
-    touchSwipedDown = false;
+    touchMovedDown = false;
   },
   { passive: false }
 );
@@ -491,6 +607,17 @@ window.addEventListener("keydown", (e) => {
     if (e.code === "Enter") {
       playerNameInput.blur();
       if (gameState === "menu") startGame();
+    }
+    return;
+  }
+
+  if (e.code === "Escape" || e.code === "KeyP") {
+    if (gameState === "playing") {
+      e.preventDefault();
+      pauseGame();
+    } else if (gameState === "paused") {
+      e.preventDefault();
+      resumeGame();
     }
     return;
   }
@@ -510,6 +637,14 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
+  if (gameState === "paused") {
+    if (e.code === "Space" || e.code === "Enter") {
+      e.preventDefault();
+      resumeGame();
+    }
+    return;
+  }
+
   if (gameState === "gameover") {
     if (e.code === "KeyR" || e.code === "Space" || e.code === "Enter") {
       e.preventDefault();
@@ -520,10 +655,12 @@ window.addEventListener("keydown", (e) => {
 
   if (e.code === "Space" || e.code === "ArrowUp") {
     e.preventDefault();
+    enterLandscapeFullscreen();
     startMusic();
     roach.jump();
   } else if (e.code === "ArrowDown") {
     e.preventDefault();
+    enterLandscapeFullscreen();
     startMusic();
     keys.duck = true;
   }
@@ -559,17 +696,33 @@ function drawGround() {
   ctx.fillRect(0, GROUND_Y, canvas.width, 3);
 }
 
-function drawButton(rect, label, fill = "#fcee0a", textColor = "#141115") {
-  ctx.fillStyle = fill;
+function drawPopups() {
+  for (const p of popups) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.alpha);
+    ctx.fillStyle = "#fcee0a";
+    ctx.font = "bold 16px Courier New";
+    ctx.fillText(p.text, p.x, p.y);
+    ctx.restore();
+  }
+}
+
+function drawSpriteButton(rect, spriteImg, fallbackFill = "#fcee0a", fallbackTextColor = "#141115") {
+  if (spriteImg && spriteImg.loaded && spriteImg.naturalWidth > 0) {
+    ctx.drawImage(spriteImg, rect.x, rect.y, rect.width, rect.height);
+    return;
+  }
+
+  ctx.fillStyle = fallbackFill;
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 2;
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
 
-  ctx.fillStyle = textColor;
-  ctx.font = "bold 15px Courier New";
+  ctx.fillStyle = fallbackTextColor;
+  ctx.font = "bold 12px Courier New";
   ctx.textAlign = "center";
-  ctx.fillText(label, rect.x + rect.width / 2, rect.y + 24);
+  ctx.fillText(rect.label, rect.x + rect.width / 2, rect.y + rect.height / 2 + 4);
   ctx.textAlign = "left";
 }
 
@@ -601,7 +754,20 @@ function drawLeaderboardModal() {
     });
   }
 
-  drawButton(uiButtons.closeLeaderboard, "CLOSE", "#202521", "#ffffff");
+  drawSpriteButton(uiButtons.closeLeaderboard, sprites.btnBack, "#202521", "#ffffff");
+  ctx.textAlign = "left";
+}
+
+function drawPauseOverlay() {
+  ctx.fillStyle = "rgba(0, 0, 0, 0.68)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#fcee0a";
+  ctx.font = "bold 28px Courier New";
+  ctx.textAlign = "center";
+  ctx.fillText("PAUSED", canvas.width / 2, 86);
+
+  drawSpriteButton(uiButtons.resume, sprites.btnBack, "#fcee0a", "#141115");
   ctx.textAlign = "left";
 }
 
@@ -611,7 +777,7 @@ function drawStartMenu() {
 
   if (sprites.menuLogo.loaded && sprites.menuLogo.naturalWidth > 0) {
     const maxW = 460;
-    const maxH = 145;
+    const maxH = 140;
     const scale = Math.min(
       maxW / sprites.menuLogo.naturalWidth,
       maxH / sprites.menuLogo.naturalHeight,
@@ -622,7 +788,7 @@ function drawStartMenu() {
     ctx.drawImage(
       sprites.menuLogo,
       (canvas.width - drawW) / 2,
-      28 + (maxH - drawH) / 2,
+      24 + (maxH - drawH) / 2,
       drawW,
       drawH
     );
@@ -633,13 +799,13 @@ function drawStartMenu() {
     ctx.fillText("EB KAZAKOS RUN", canvas.width / 2, 105);
   }
 
-  drawButton(uiButtons.start, "START", "#fcee0a", "#141115");
-  drawButton(uiButtons.leaderboard, "LEADERBOARD", "#202521", "#ffffff");
+  drawSpriteButton(uiButtons.start, sprites.btnStart, "#fcee0a", "#141115");
+  drawSpriteButton(uiButtons.leaderboard, sprites.btnLeaderboard, "#202521", "#ffffff");
 
   ctx.fillStyle = "#d1d5db";
   ctx.font = "12px Courier New";
   ctx.textAlign = "center";
-  ctx.fillText("PC: SPACE Jump / DOWN Duck   |   Mobile: Tap Left Jump / Hold Right Duck", canvas.width / 2, 268);
+  ctx.fillText("PC: SPACE Jump / DOWN Duck   |   Mobile: Tap Jump / Slide Down Duck", canvas.width / 2, 276);
   ctx.textAlign = "left";
 }
 
@@ -649,7 +815,7 @@ function drawGameOver() {
 
   if (sprites.gameOver.loaded && sprites.gameOver.naturalWidth > 0) {
     const maxW = canvas.width * 0.58;
-    const maxH = 135;
+    const maxH = 120;
     const scale = Math.min(
       maxW / sprites.gameOver.naturalWidth,
       maxH / sprites.gameOver.naturalHeight,
@@ -658,23 +824,23 @@ function drawGameOver() {
     const drawW = sprites.gameOver.naturalWidth * scale;
     const drawH = sprites.gameOver.naturalHeight * scale;
     const drawX = (canvas.width - drawW) / 2;
-    const drawY = 24 + (maxH - drawH) / 2;
+    const drawY = 18 + (maxH - drawH) / 2;
 
     ctx.drawImage(sprites.gameOver, drawX, drawY, drawW, drawH);
   } else {
     ctx.fillStyle = "#fcee0a";
     ctx.font = "bold 28px Courier New";
     ctx.textAlign = "center";
-    ctx.fillText("GAME OVER", canvas.width / 2, 95);
+    ctx.fillText("GAME OVER", canvas.width / 2, 85);
   }
 
   ctx.fillStyle = "#ffffff";
   ctx.font = "15px Courier New";
   ctx.textAlign = "center";
-  ctx.fillText(`${getPlayerName()} — Final Score: ${score}`, canvas.width / 2, 182);
+  ctx.fillText(`${getPlayerName()} — Score: ${score}  (Best: ${bestScore})`, canvas.width / 2, 166);
 
-  drawButton(uiButtons.start, "RESTART", "#fcee0a", "#141115");
-  drawButton(uiButtons.leaderboard, "LEADERBOARD", "#202521", "#ffffff");
+  drawSpriteButton(uiButtons.start, sprites.btnRestart, "#fcee0a", "#141115");
+  drawSpriteButton(uiButtons.leaderboard, sprites.btnLeaderboard, "#202521", "#ffffff");
   ctx.textAlign = "left";
 }
 
@@ -700,11 +866,23 @@ function loop(timestamp = performance.now()) {
     return;
   }
 
+  if (gameState === "paused") {
+    roach.draw();
+    for (const ent of entities) {
+      drawEntity(ent);
+    }
+    drawPopups();
+    drawPauseOverlay();
+    requestAnimationFrame(loop);
+    return;
+  }
+
   if (gameState === "gameover") {
     roach.draw();
     for (const ent of entities) {
       drawEntity(ent);
     }
+    drawPopups();
     drawGameOver();
     if (showLeaderboard) drawLeaderboardModal();
     requestAnimationFrame(loop);
@@ -717,8 +895,8 @@ function loop(timestamp = performance.now()) {
     score += 1;
     scoreAccumulator -= 6;
   }
+  updateBestScore(score);
 
-  // Noticeable climb with a gentle wave dip along the run before pushing higher
   baseSpeed = Math.min(MAX_BASE_SPEED, baseSpeed + 0.0014 * dt);
   const waveOffset = Math.sin(animTicks * 0.008) * 0.65;
   gameSpeed = Math.max(START_SPEED, baseSpeed + waveOffset);
@@ -741,16 +919,31 @@ function loop(timestamp = performance.now()) {
     ent.x -= moveX;
     ent.hitbox.x -= moveX;
 
+    if (ent.type === "griffin") {
+      ent.y = ent.baseY + Math.sin(animTicks * ent.bobSpeed + ent.bobPhase) * ent.bobAmp;
+      ent.hitbox.y = ent.y + 28;
+    }
+
     drawEntity(ent);
 
     if (boxesOverlap(roachBox, ent.hitbox)) {
       if (ent.type === "apple") {
         score += 25;
+        updateBestScore(score);
+        playSfx("apple");
+        popups.push({
+          text: "+25",
+          x: ent.x + 24,
+          y: ent.y + 16,
+          alpha: 1.0
+        });
         entities.splice(i, 1);
         continue;
       }
+      playSfx("hit");
       gameState = "gameover";
       bgm.volume = 0.2;
+      syncPauseControls();
       submitScore(score);
     }
 
@@ -759,9 +952,20 @@ function loop(timestamp = performance.now()) {
     }
   }
 
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i];
+    p.y -= 0.9 * dt;
+    p.alpha -= 0.025 * dt;
+    if (p.alpha <= 0) {
+      popups.splice(i, 1);
+    }
+  }
+  drawPopups();
+
   scoreEl.textContent = String(score);
   requestAnimationFrame(loop);
 }
 
+syncPauseControls();
 fetchLeaderboard();
 requestAnimationFrame(loop);

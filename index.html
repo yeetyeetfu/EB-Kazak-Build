@@ -2,36 +2,40 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Kazakos Run</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>EB Kazakos Run</title>
   <style>
     * {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
     }
-    body {
+    html, body {
       margin: 0;
-      padding: 12px;
-      background: #0d0d10;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141115;
       color: #ffffff;
       font-family: "Courier New", monospace;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
       overscroll-behavior: none;
     }
-    h1 {
-      margin: 4px 0 8px;
-      font-size: clamp(20px, 5vw, 28px);
-      color: #fcee0a;
-    }
-    .hud {
-      margin-bottom: 8px;
+    .hud-top-left {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      z-index: 20;
       display: flex;
-      gap: 12px;
+      gap: 10px;
       align-items: center;
-      flex-wrap: wrap;
-      justify-content: center;
+      background: rgba(20, 17, 21, 0.88);
+      padding: 6px 12px;
+      border: 1px solid #202521;
+      border-radius: 6px;
+      font-size: 14px;
     }
     #playerName {
       background: #141115;
@@ -39,27 +43,72 @@
       border: 1px solid #fcee0a;
       padding: 4px 8px;
       font-family: inherit;
-      font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
-      width: 130px;
+      font-size: 16px;
+      width: 105px;
+    }
+    .hud-top-right {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .icon-btn {
+      width: 56px;
+      height: 56px;
+      padding: 0;
+      background: #202521;
+      border: 2px solid #fcee0a;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: #fcee0a;
+      font-family: inherit;
+      font-weight: bold;
+      font-size: 12px;
+    }
+    .icon-btn img {
+      width: 48px;
+      height: 48px;
+      display: block;
+      image-rendering: pixelated;
+      pointer-events: none;
+    }
+    .hidden {
+      display: none !important;
     }
     #gameCanvas {
-      width: 100%;
-      max-width: 800px;
-      height: auto;
+      width: 100vw;
+      height: 100dvh;
       display: block;
-      border: 2px solid #202521;
-      touch-action: none; /* Prevents page scroll/zoom while swiping or tapping */
+      object-fit: contain;
+      background: #141115;
+      touch-action: none;
       user-select: none;
     }
   </style>
 </head>
 <body>
-  <h1>Kazakos Run</h1>
-  <div class="hud">
-    <label for="playerName">Player:</label>
+  <div class="hud-top-left">
+    <label for="playerName">Name:</label>
     <input id="playerName" type="text" maxlength="14" placeholder="ROACH" />
     <span>Score: <strong id="score">0</strong></span>
+    <span>Best: <strong id="bestScore">0</strong></span>
   </div>
+
+  <div class="hud-top-right">
+    <button id="pauseBtn" class="icon-btn hidden" type="button" aria-label="Pause" title="Pause">
+      <img src="assets/pause.png" alt="Pause" onerror="this.style.display='none'; this.parentElement.textContent='PAUSE';" />
+    </button>
+    <button id="back" class="icon-btn hidden" type="button" aria-label="Back" title="Back">
+      <img src="assets/back.png" alt="Back" onerror="this.style.display='none'; this.parentElement.textContent='BACK';" />
+    </button>
+  </div>
+
   <canvas id="gameCanvas" width="800" height="300"></canvas>
   <script src="game.js"></script>
 </body>
